@@ -494,8 +494,9 @@
         typeof Game_Map !== 'undefined' ? Game_Map.prototype : null, 'refresh',
         function (original) {
             return function () {
-                original.apply(this, arguments);
+                var r = original.apply(this, arguments);
                 refreshGen++;
+                return r;
             };
         });
 
@@ -754,7 +755,7 @@
         typeof Spriteset_Map !== 'undefined' ? Spriteset_Map.prototype : null, 'createUpperLayer',
         function (original) {
             return function () {
-                original.apply(this, arguments);
+                var r = original.apply(this, arguments);
                 $.safe(function () {
                     // Above the tilemap, characters and pictures; still inside
                     // the spriteset, so below the window layer — and below the
@@ -765,6 +766,7 @@
                     if (at >= 0) this.addChildAt(layer, at);
                     else this.addChild(layer);
                 }.bind(this), 'attach event overlay');
+                return r;
             };
         });
 
@@ -772,8 +774,9 @@
         typeof Spriteset_Map !== 'undefined' ? Spriteset_Map.prototype : null, 'update',
         function (original) {
             return function () {
-                original.apply(this, arguments);
+                var r = original.apply(this, arguments);
                 $.safe(function () { updateOverlay(layer); }, 'update event overlay');
+                return r;
             };
         });
 

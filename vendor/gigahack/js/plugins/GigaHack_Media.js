@@ -1553,15 +1553,21 @@
        missing instead of showing a gap that looks like silence.
        ===================================================================== */
 
+    /* Every recorder hands back exactly what the original returned and passes
+       every argument through. The stock functions return nothing, and the
+       wrappers once returned nothing either — until a game whose own playSe
+       returns the WebAudio buffer, and stores it to bend the pitch later,
+       received undefined and died on the next frame reading ._sourceNode. A
+       plugin may also add parameters to any of these, so none is dropped. */
     function recorder(kind) {
         return function (original) {
-            return function (obj, pos) {
-                original.call(this, obj, pos);
-                if (!obj || !obj.name) return;
+            return function (obj) {
+                var r = original.apply(this, arguments);
                 /* Never $.log from here: one of these runs several times a
                    second and a log line per call is the failure this project
                    catalogues. */
-                record(kind, obj.name, obj);
+                if (obj && obj.name) record(kind, obj.name, obj);
+                return r;
             };
         };
     }
@@ -1584,9 +1590,9 @@
     $.install('AudioManager.playSe', typeof AudioManager !== 'undefined' ? AudioManager : null,
         'playSe', function (original) {
             return function (se) {
-                original.call(this, se);
-                if (!logSe || !se || !se.name) return;
-                record('se', se.name, se);
+                var r = original.apply(this, arguments);
+                if (logSe && se && se.name) record('se', se.name, se);
+                return r;
             };
         },
         'AudioManager.playSe not found — sound effects will not be listed; the panel says the recent ' +

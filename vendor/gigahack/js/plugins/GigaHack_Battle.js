@@ -231,8 +231,10 @@
         typeof Game_BattlerBase !== 'undefined' ? Game_BattlerBase.prototype : null, 'setHp',
         function (original) {
             return function (hp) {
-                if (protectedBattler(this) && hp < 1) hp = 1;
-                return original.call(this, hp);
+                // Every argument passes through; only the first is clamped.
+                var args = Array.prototype.slice.call(arguments);
+                if (protectedBattler(this) && hp < 1) args[0] = 1;
+                return original.apply(this, args);
             };
         });
 
@@ -915,12 +917,13 @@
         typeof Spriteset_Battle !== 'undefined' ? Spriteset_Battle.prototype : null, 'createLowerLayer',
         function (original) {
             return function () {
-                original.apply(this, arguments);
+                var r = original.apply(this, arguments);
                 var self = this;
                 $.safe(function () {
                     bars = makeBars();
                     if (bars && self._battleField) self._battleField.addChild(bars);
                 }, 'attach enemy bars');
+                return r;
             };
         });
 
@@ -928,9 +931,10 @@
         typeof Spriteset_Battle !== 'undefined' ? Spriteset_Battle.prototype : null, 'update',
         function (original) {
             return function () {
-                original.apply(this, arguments);
+                var r = original.apply(this, arguments);
                 var self = this;
                 $.safe(function () { updateBars(bars, self._enemySprites); }, 'update enemy bars');
+                return r;
             };
         });
 

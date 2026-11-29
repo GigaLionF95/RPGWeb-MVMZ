@@ -1114,8 +1114,9 @@
         typeof Window_Message !== 'undefined' ? Window_Message.prototype : null, 'updateShowFast',
         function (original) {
             return function () {
-                original.apply(this, arguments);
+                var r = original.apply(this, arguments);
                 if (T.turboHeld() && !atDecision()) this._showFast = true;
+                return r;
             };
         });
 

@@ -1656,12 +1656,21 @@
        ===================================================================== */
     var GS = (typeof Game_Screen !== 'undefined' && Game_Screen) ? Game_Screen.prototype : null;
 
+    /* The call's own arguments with the leading ones replaced, so a hold
+       swaps the values it holds and still passes on any parameter a plugin
+       added after them. */
+    function swapArgs(args, lead) {
+        var out = Array.prototype.slice.call(args);
+        for (var i = 0; i < lead.length; i++) out[i] = lead[i];
+        return out;
+    }
+
     $.install('Game_Screen.startTint (screen log)', GS, 'startTint',
         function (original) {
             return function (tone, duration) {
                 var held = (!selfWrite && holdOn('tone')) ? heldTone() : null;
                 $.safe(function () { record('tint', [tone4(tone), nz(duration)], !!held); }, 'screen log tint');
-                if (held) return original.call(this, held.slice(), 0);
+                if (held) return original.apply(this, swapArgs(arguments, [held.slice(), 0]));
                 return original.apply(this, arguments);
             };
         },
@@ -1679,7 +1688,7 @@
                 $.safe(function () {
                     record('weather', [String(type), nz(power), nz(duration)], !!held);
                 }, 'screen log weather');
-                if (held) return original.call(this, held.type, held.power, 0);
+                if (held) return original.apply(this, swapArgs(arguments, [held.type, held.power, 0]));
                 return original.apply(this, arguments);
             };
         },
@@ -1766,7 +1775,7 @@
                 $.safe(function () {
                     record('zoom', [nz(x), nz(y), nz(scaleValue, 1), 'set'], !!held);
                 }, 'screen log setZoom');
-                if (held) return original.call(this, held.x, held.y, held.scale);
+                if (held) return original.apply(this, swapArgs(arguments, [held.x, held.y, held.scale]));
                 return original.apply(this, arguments);
             };
         },
