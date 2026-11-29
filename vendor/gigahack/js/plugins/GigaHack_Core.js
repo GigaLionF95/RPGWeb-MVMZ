@@ -52,7 +52,7 @@ window.GigaHack = window.GigaHack || {};
     /* ---------------------------------------------------------------------
        Identity
        ------------------------------------------------------------------ */
-    $.version  = '2.2.1';
+    $.version  = '2.3.0';
     $.codename = 'GigaHack';
 
     /* Filled in by Profile once $dataSystem is loaded. Until then the mod has
