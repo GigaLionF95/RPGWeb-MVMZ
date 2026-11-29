@@ -136,19 +136,16 @@
   function showTamperNotice() {
     if (tamperShown) return;
     tamperShown = true;
-    var ru = /^ru\b/i.test(navigator.language || '');
     var box = document.createElement('div');
     box.className = 'tamper';
     box.setAttribute('role', 'alert');
     var p = document.createElement('p');
     var head = document.createElement('b');
-    head.textContent = ru ? 'Браузер искажает графику игры. ' : 'Your browser is altering this game’s graphics. ';
-    p.append(head, ru
-      ? 'Похоже, это расширение для защиты от отпечатков (CanvasBlocker, WebGL Fingerprint Defender и подобные): из-за него часть картинки может пропасть или сломаться. Разрешите этот сайт в настройках расширения и перезагрузите страницу.'
-      : 'An anti-fingerprinting extension (CanvasBlocker, WebGL Fingerprint Defender or similar) seems to be changing what the game draws, so parts of it may be missing or broken. Allow this site in that extension, then reload.');
+    head.textContent = 'Your browser is altering this game’s graphics. ';
+    p.append(head, 'An anti-fingerprinting extension (CanvasBlocker, WebGL Fingerprint Defender or similar) seems to be changing what the game draws, so parts of it may be missing or broken. Allow this site in that extension, then reload.');
     var close = document.createElement('button');
     close.type = 'button';
-    close.textContent = ru ? 'Закрыть' : 'Close';
+    close.textContent = 'Close';
     close.addEventListener('click', function () {
       box.remove();
       try { frame.contentWindow.focus(); } catch (err) { /* ignore */ }

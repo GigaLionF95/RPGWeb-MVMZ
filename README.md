@@ -179,7 +179,7 @@ Anti-fingerprinting browser extensions (CanvasBlocker, Canvas Blocker - Fingerpr
 - Noise added to vertex data shears backgrounds and makes windows flicker.
 - Tiles go missing.
 
-Shortly after a game starts, it tests these paths once with known data: a 2D canvas read, a WebGL buffer upload and a WebGL pixel read. If any comes back altered, the player sees a note over the game, in English or Russian. The note asks them to allow the site in that extension and reload. The browser console also gets a `[rpgm-web] the browser alters graphics …` line, and `__RPGM.tampering` lists what was found.
+Shortly after a game starts, it tests these paths once with known data: a 2D canvas read, a WebGL buffer upload and a WebGL pixel read. If any comes back altered, the player sees a note over the game. The note asks them to allow the site in that extension and reload. The browser console also gets a `[rpgm-web] the browser alters graphics …` line, and `__RPGM.tampering` lists what was found.
 
 The note is on by default. The site owner switches it in the library: sign in as admin, then *Settings* → *Warn players about graphics-altering extensions*. The same switch is `PATCH /api/site` with `{"tamperWarning": false}`, and `RPGM_TAMPER_WARNING=0` sets its starting value. In a pool the setting lives on the primary and replicas copy it on their next sync.
 
