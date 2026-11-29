@@ -10,6 +10,15 @@
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: #000; }
+  .tamper { position: fixed; z-index: 2; top: max(12px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+    width: min(560px, calc(100% - 24px)); box-sizing: border-box; display: flex; gap: 12px; align-items: flex-start;
+    padding: 12px 14px; border-radius: 10px; background: rgba(28, 24, 36, .94); color: #eee8f4;
+    border: 1px solid rgba(255, 196, 92, .55); box-shadow: 0 8px 28px rgba(0, 0, 0, .5);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .tamper b { color: #ffc45c; }
+  .tamper p { margin: 0; flex: 1; }
+  .tamper button { flex: none; font: inherit; color: inherit; background: rgba(255, 255, 255, .1); border: 0; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  .tamper button:hover, .tamper button:focus-visible { background: rgba(255, 255, 255, .2); }
 </style>
 </head>
 <body>
@@ -121,6 +130,33 @@
     }
   }
 
+  // The game found that canvas/WebGL hand back altered data (see
+  // checkTampering in the runtime). The site owner can turn this off.
+  var tamperShown = false;
+  function showTamperNotice() {
+    if (tamperShown) return;
+    tamperShown = true;
+    var ru = /^ru\b/i.test(navigator.language || '');
+    var box = document.createElement('div');
+    box.className = 'tamper';
+    box.setAttribute('role', 'alert');
+    var p = document.createElement('p');
+    var head = document.createElement('b');
+    head.textContent = ru ? 'Браузер искажает графику игры. ' : 'Your browser is altering this game’s graphics. ';
+    p.append(head, ru
+      ? 'Похоже, это расширение для защиты от отпечатков (CanvasBlocker, WebGL Fingerprint Defender и подобные): из-за него часть картинки может пропасть или сломаться. Разрешите этот сайт в настройках расширения и перезагрузите страницу.'
+      : 'An anti-fingerprinting extension (CanvasBlocker, WebGL Fingerprint Defender or similar) seems to be changing what the game draws, so parts of it may be missing or broken. Allow this site in that extension, then reload.');
+    var close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = ru ? 'Закрыть' : 'Close';
+    close.addEventListener('click', function () {
+      box.remove();
+      try { frame.contentWindow.focus(); } catch (err) { /* ignore */ }
+    });
+    box.append(p, close);
+    document.body.appendChild(box);
+  }
+
   addEventListener('message', function (e) {
     var d = e.data;
     if (!d || typeof d !== 'object' || d.rpgm !== 1) return;
@@ -134,6 +170,8 @@
         if (Array.isArray(d.ops)) write(d.ops);
       } else if (d.type === 'nav') {
         navigate(d.to);
+      } else if (d.type === 'tamper') {
+        if (G.tamperWarning) showTamperNotice();
       } else if (RELAY_UP[d.type]) {
         if (embedded) {
           d.game = G.id; // the game cannot speak for another game

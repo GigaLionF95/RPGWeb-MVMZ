@@ -58,6 +58,17 @@ test('admin writes on the replica go to the primary and come back', async () => 
   assert.equal((await fsp.stat(big)).ino, inoBefore, 'unchanged files are reused, not downloaded again');
 });
 
+test('site settings changed through the replica land on the primary and come back', async () => {
+  const r = await fetch(`${R}/api/site`, { method: 'PATCH', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ tamperWarning: false }) });
+  assert.equal(r.status, 200);
+  assert.deepEqual(await (await fetch(`${P}/api/site`)).json(), { tamperWarning: false });
+  assert.deepEqual(await (await fetch(`${R}/api/site`, { headers: auth })).json(), { tamperWarning: false }, 'the admin reads the primary');
+  await replica.replica.syncNow();
+  await new Promise((res) => setTimeout(res, 1100)); // workers re-read the file after a second
+  assert.deepEqual(await (await fetch(`${R}/api/site`)).json(), { tamperWarning: false }, 'players on the replica');
+  assert.match(await (await fetch(`${R}/play/synced/`)).text(), /"tamperWarning":false/);
+});
+
 test('an upload through the replica is on the replica when the job says done', async () => {
   const src = await makeGame(path.join(work, 'up'), 'mv', { title: 'Uploaded via replica' });
   const up = await fetch(`${R}/api/games?filename=x.zip&id=via-replica`, { method: 'POST', headers: auth, body: buildZip(await readTree(src)) });

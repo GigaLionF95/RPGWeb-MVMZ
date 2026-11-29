@@ -92,6 +92,12 @@ input::placeholder { color: var(--ink-3); }
 input:focus { outline: none; border-color: var(--ember); box-shadow: 0 0 0 3px rgb(240 163 94 / .18); }
 .row > input { flex: 1 1 220px; width: auto; }
 .error { color: var(--danger); margin: 10px 0 0; font-size: 14px; }
+.settings h2 { margin: 0 0 14px; font-size: 16px; letter-spacing: -.01em; }
+.settings .status { margin: 10px 0 0; min-height: 0; }
+.switch-row { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
+.switch-row input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--ember); cursor: pointer; }
+.switch-row strong { display: block; font-weight: 600; }
+.switch-row .hint { display: block; margin: 2px 0 0; font-weight: 400; }
 .status { color: var(--ink-2); min-height: 1.5em; margin: 0 0 8px; font-size: 14px; }
 
 /* upload */

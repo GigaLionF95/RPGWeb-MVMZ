@@ -1239,6 +1239,57 @@
     R.gpuCheck = gpuCheck;
   }
 
+  // Anti-fingerprinting extensions (CanvasBlocker, "WebGL Fingerprint
+  // Defender" and the like) change what canvas and WebGL hand back. Games
+  // then lose whatever they build on the GPU and read back (character
+  // creators, snapshots: invisible sprites), and noise added to vertex uploads
+  // tears and shifts the picture. Try each path once with known data and tell
+  // the host page, which shows the player a notice if the site owner wants it.
+  function checkTampering() {
+    var found = [];
+    var near = function (got, want, tol) {
+      for (var i = 0; i < got.length; i++) if (Math.abs(got[i] - want[i % want.length]) > tol) return false;
+      return true;
+    };
+    try {
+      var c = document.createElement('canvas');
+      c.width = c.height = 8;
+      var x = c.getContext('2d');
+      x.fillStyle = 'rgb(10,200,60)';
+      x.fillRect(0, 0, 8, 8);
+      // Tolerance for browsers' own light farbling (Brave changes the lowest bit).
+      if (!near(x.getImageData(0, 0, 8, 8).data, [10, 200, 60, 255], 2)) found.push('canvas');
+    } catch (e) { found.push('canvas'); }
+    var gc = document.createElement('canvas');
+    gc.width = gc.height = 4;
+    var gl = null;
+    try { gl = gc.getContext('webgl', { antialias: false, preserveDrawingBuffer: true }); } catch (e) { /* no WebGL */ }
+    if (gl) {
+      try {
+        var data = new Float32Array(16);
+        for (var k = 0; k < 16; k++) data[k] = (k + 1) * 0.25;
+        var buf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+        for (k = 0; k < 16; k++) if (data[k] !== (k + 1) * 0.25) { found.push('webgl-upload'); break; }
+        gl.deleteBuffer(buf);
+        gl.clearColor(0.2, 0.6, 0.4, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        var px = new Uint8Array(4 * 4 * 4);
+        gl.readPixels(0, 0, 4, 4, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        if (!near(px, [51, 153, 102, 255], 3)) found.push('webgl-read');
+      } catch (e) { found.push('webgl-read'); }
+      try { var lose = gl.getExtension('WEBGL_lose_context'); if (lose) lose.loseContext(); } catch (e) { /* freed with the canvas */ }
+    }
+    R.tampering = found;
+    if (found.length) {
+      console.warn('[rpgm-web] the browser alters graphics (' + found.join(', ') + '): most likely an anti-fingerprinting extension; parts of the game may be missing');
+      if (window.parent !== window) postParent({ type: 'tamper', found: found });
+    }
+    return found;
+  }
+  R.checkTampering = checkTampering;
+
   function canPlay(el, type) { try { return !!el.canPlayType(type).replace(/no/, ''); } catch (e) { return false; } }
 
   var HOOKS = {
@@ -1329,6 +1380,8 @@
     if (started) return;
     started = true;
     if (window.parent !== window) postParent({ type: 'started', cloud: cloud.active });
+    // After the game's first frames, so extensions injected late are in place too.
+    setTimeout(function () { try { checkTampering(); } catch (e) { /* diagnostics only */ } }, 1500);
     try { pluginCompat(); } catch (e) { console.warn('[rpgm-web] plugin compatibility fix failed', e); }
     // Save the way the desktop build would: evaluate the final isLocalMode
     // chain (engine + plugins such as VisuMZ SaveCore) as if under NW.js, so

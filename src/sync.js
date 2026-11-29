@@ -223,6 +223,7 @@ export class Replica {
     this.nodeId = opts.nodeId;
     this.advertise = opts.advertise || null;
     this.source = opts.source;
+    this.site = opts.site || null; // site-wide settings, copied from the primary
     this.intervalMs = opts.intervalMs ?? 60000;
     this.log = opts.log || (() => {});
     this.concurrency = opts.concurrency || 4;
@@ -288,6 +289,12 @@ export class Replica {
       this.mode = plan.mode;
       // Other worker processes read this to forward requests for games kept elsewhere.
       await writeView(this.lib, { upstream: this.upstream, ...this.view });
+      if (this.site) {
+        try {
+          const want = await (await this.api('/api/site')).json();
+          if (JSON.stringify(want) !== JSON.stringify(this.site.get())) await this.site.replace(want);
+        } catch (e) { this.log(`sync: site settings: ${e.message}`); }
+      }
       const primary = remoteSource(this.upstream, this.token);
       const wanted = new Set();
       let local = 0, changed = false;

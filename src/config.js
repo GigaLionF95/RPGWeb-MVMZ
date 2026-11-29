@@ -65,5 +65,8 @@ export function loadConfig(flags = {}) {
     // Players' browsers download Live2D models in the background ('live2d'),
     // or only when the game asks ('off'). Per game: PATCH {"preload": true|false|null}.
     preload: /^(off|0|false|no)$/i.test(process.env.RPGM_PRELOAD || saved.preload || '') ? 'off' : 'live2d',
+    // Tell players when a browser extension garbles the game's graphics. The
+    // admin switches it on the library page; this is only the starting value.
+    tamperWarning: bool(process.env.RPGM_TAMPER_WARNING, saved.tamperWarning ?? true),
   };
 }

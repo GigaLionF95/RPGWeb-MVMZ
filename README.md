@@ -172,6 +172,17 @@ Fixed size:
 - Players open the menu with **N** (GigaHack picks another key if the game already uses N; Settings shows it). In the browser, GigaHack's file-based features (save backups, export/import, image folder pickers) are unavailable and say so; its settings stay in the player's browser.
 - To update the copy: replace `vendor/gigahack/` with `gigahack/js/plugins/`, `gigahack/manifest.json`, `LICENSE` and `NOTICE.md` from a newer GigaHack checkout, and put its commit in `vendor/gigahack/COMMIT`.
 
+## Graphics-altering extensions
+
+Anti-fingerprinting browser extensions (CanvasBlocker, Canvas Blocker - Fingerprint Protect, WebGL Fingerprint Defender and the like) change what canvas and WebGL return to the page. RPG Maker games suffer from it:
+- Sprites built on the GPU and read back come out blank, for example characters from a character creator.
+- Noise added to vertex data shears backgrounds and makes windows flicker.
+- Tiles go missing.
+
+Shortly after a game starts, it tests these paths once with known data: a 2D canvas read, a WebGL buffer upload and a WebGL pixel read. If any comes back altered, the player sees a note over the game, in English or Russian. The note asks them to allow the site in that extension and reload. The browser console also gets a `[rpgm-web] the browser alters graphics …` line, and `__RPGM.tampering` lists what was found.
+
+The note is on by default. The site owner switches it in the library: sign in as admin, then *Settings* → *Warn players about graphics-altering extensions*. The same switch is `PATCH /api/site` with `{"tamperWarning": false}`, and `RPGM_TAMPER_WARNING=0` sets its starting value. In a pool the setting lives on the primary and replicas copy it on their next sync.
+
 ## Cloud saves (for site owners)
 
 Keep saves on your own backend, under your own accounts. Load the SDK from your rpgm-web server and tell it how to read and write saves for the signed-in player:
@@ -254,6 +265,7 @@ Write requests need `Authorization: Bearer <token>`.
 | `GET` | `/api/games/<id>` | game info, including `url`, `embedUrl`, `coverUrl`, `screen` |
 | `PATCH` | `/api/games/<id>` | `{"title": "…", "hidden": true, "preload": false, "gigahack": true}`. `gigahack`: the GigaHack mod menu for this game, see below. `preload`: Live2D preload for this game, `true`/`false`, or `null` for the server default (`RPGM_PRELOAD`). `hidden` means *unlisted*: the game leaves the public list, but `/play/<id>/`, `/embed/<id>/` and `GET /api/games/<id>` keep working for anyone with the link |
 | `DELETE` | `/api/games/<id>` | remove the game |
+| `GET` / `PATCH` | `/api/site` | site-wide settings, `{"tamperWarning": true}` (see [Graphics-altering extensions](#graphics-altering-extensions)). Anyone may read them; changing them needs the admin token |
 | `GET` / `PUT` / `DELETE` | `/api/games/<id>/cover` | cover image (PUT body: PNG/JPEG/WebP, ≤ 10 MB) |
 | `GET` | `/play/<id>/` | play |
 | `GET` | `/embed/<id>/` | embed page (click to play) |
@@ -290,6 +302,7 @@ curl -H "Authorization: Bearer $TOKEN" --data-binary @game.zip \
 | `RPGM_PRECOMPRESS` | `1` | `0`: skip making `.br`/`.gz` copies at import (compress on the fly only) |
 | `RPGM_WEBP` | `1` | `0`: keep large PNGs as they are (no lossless WebP at import) |
 | `RPGM_CWEBP` | `cwebp` | path to cwebp |
+| `RPGM_TAMPER_WARNING` | `1` | starting value of the note about graphics-altering extensions; afterwards the admin switches it in the library (*Settings*) |
 | `RPGM_PRELOAD` | `live2d` | `off`: don't preload Live2D models in the background (a per-game switch is in the game's settings, see [Loading](#loading-big-games)) |
 
 ## Several servers

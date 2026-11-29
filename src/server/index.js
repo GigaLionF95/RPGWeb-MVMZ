@@ -16,6 +16,7 @@ import { decrypt, ENCRYPTED_EXT } from '../importer/rpgcrypt.js';
 import { compressAsync, patchId, PRE_DIR, PRE_EXT } from '../precompress.js';
 import { createSyncSource, Replica, nodeIdentity, readView } from '../sync.js';
 import { Cluster, PRIMARY } from '../cluster.js';
+import { createSite } from '../site.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const WEB_DIR = path.join(ROOT, 'web');
@@ -140,8 +141,9 @@ export async function startServer(config, lib) {
   const isReplica = !!config.upstream;
   const log = (m) => console.log(m);
   const nodeId = isReplica ? nodeIdentity(config.dataDir) : PRIMARY;
+  const site = createSite(lib.dataDir, { tamperWarning: config.tamperWarning !== false });
   const replica = config.upstream && leader
-    ? new Replica(lib, { upstream: config.upstream, token: config.adminToken, nodeId, advertise: config.advertise, source: syncSource, intervalMs: config.syncIntervalMs, log })
+    ? new Replica(lib, { upstream: config.upstream, token: config.adminToken, nodeId, advertise: config.advertise, source: syncSource, intervalMs: config.syncIntervalMs, log, site })
     : null;
   // Primary: every worker reads the pool state; the leader decides placement.
   const cluster = isReplica ? null : new Cluster(lib, { source: syncSource, replicas: config.replicas, token: config.adminToken, nodeTimeoutMs: config.nodeTimeoutMs, log });
@@ -772,7 +774,7 @@ export async function startServer(config, lib) {
 
     // Replica: the primary owns the library. Admin writes and import jobs go
     // there; when a job finishes, pull the result before answering.
-    if (isReplica && (parts[0] === 'jobs' || parts[0] === 'uploads' || (parts[0] === 'games' && method !== 'GET' && method !== 'HEAD'))) {
+    if (isReplica && (parts[0] === 'jobs' || parts[0] === 'uploads' || ((parts[0] === 'games' || parts[0] === 'site') && method !== 'GET' && method !== 'HEAD'))) {
       requireAdmin(req);
       if (parts[0] === 'jobs') {
         return proxyToPrimary(req, res, url, {
@@ -791,10 +793,17 @@ export async function startServer(config, lib) {
     // The admin must see their own changes at once: on a replica, admin reads of
     // the library come from the primary (writes went there; the copy here
     // catches up within the sync interval).
-    if (isReplica && isAdmin(req) && parts[0] === 'games' && parts.length <= 2 && (method === 'GET' || method === 'HEAD')) {
+    if (isReplica && isAdmin(req) && (parts[0] === 'games' || parts[0] === 'site') && parts.length <= 2 && (method === 'GET' || method === 'HEAD')) {
       return proxyToPrimary(req, res, url);
     }
     if (parts[0] === 'auth' && method === 'GET') return sendJson(res, isAdmin(req) ? 200 : 401, { admin: isAdmin(req) });
+    if (parts[0] === 'site' && parts.length === 1) {
+      if (method === 'GET') return sendJson(res, 200, site.get());
+      if (method === 'PATCH') {
+        requireAdmin(req);
+        return sendJson(res, 200, await site.update(await readJsonBody(req)));
+      }
+    }
     if (parts[0] === 'games' && parts.length === 1) {
       if (method === 'GET') {
         const admin = isAdmin(req);
@@ -879,11 +888,13 @@ export async function startServer(config, lib) {
       library: '../../',
       embed: `../../embed/${id}/`,
       sandbox: config.gameSandbox !== false ? GAME_SANDBOX : null,
+      tamperWarning: site.get().tamperWarning,
     };
+    const s = cfg.tamperWarning ? 't1' : 't0';
     return sendFile(req, res, path.join(WEB_DIR, 'play.html'), {
       type: 'text/html; charset=utf-8', cacheControl: 'no-cache',
       transform: (buf) => Buffer.from(buf.toString('utf8').replace('<title>Play</title>', () => pageHead(meta)).replace('/*RPGM_PLAY*/null', JSON.stringify(cfg).replace(/</g, '\\u003c'))),
-      cacheKey: `play|${id}|${g.mtime}|${runtimeVersion}`, etagSeed: `h${Math.floor(g.mtime).toString(36)}-${runtimeVersion}-`,
+      cacheKey: `play|${id}|${g.mtime}|${runtimeVersion}|${s}`, etagSeed: `h${Math.floor(g.mtime).toString(36)}-${runtimeVersion}-${s}-`,
     });
   }
 

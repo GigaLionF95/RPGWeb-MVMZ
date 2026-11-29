@@ -163,6 +163,8 @@ async function refresh() {
 function setAdmin(on) {
   admin = on;
   $('#btn-add').hidden = !on;
+  $('#btn-settings').hidden = !on;
+  if (!on) { $('#settings').hidden = true; $('#btn-settings').setAttribute('aria-expanded', 'false'); }
   const s = $('#btn-signin');
   s.querySelector('span').textContent = on ? 'Sign out' : 'Admin';
   s.setAttribute('aria-label', on ? 'Sign out' : 'Sign in as admin');
@@ -194,6 +196,35 @@ $('#signin').addEventListener('submit', async (e) => {
     err.textContent = 'That token is not right. Check it with "rpgm-web token" on the server.';
     err.hidden = false;
   }
+});
+
+// --- site settings -------------------------------------------------------------
+const tamperBox = $('#set-tamper');
+const settingsStatus = (msg) => { $('#settings-status').textContent = msg || ''; };
+$('#btn-settings').addEventListener('click', async () => {
+  const panel = $('#settings');
+  panel.hidden = !panel.hidden;
+  $('#btn-settings').setAttribute('aria-expanded', String(!panel.hidden));
+  if (panel.hidden) return;
+  tamperBox.disabled = true;
+  settingsStatus('');
+  try {
+    const s = await api('site');
+    tamperBox.checked = !!s.tamperWarning;
+    tamperBox.disabled = false;
+  } catch (e) { settingsStatus(`Could not load the settings: ${e.message}`); }
+});
+tamperBox.addEventListener('change', async () => {
+  const want = tamperBox.checked;
+  tamperBox.disabled = true;
+  try {
+    const s = await api('site', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tamperWarning: want }) });
+    tamperBox.checked = !!s.tamperWarning;
+    settingsStatus(s.tamperWarning ? 'On: players with such an extension see the note.' : 'Off: no note is shown.');
+  } catch (e) {
+    tamperBox.checked = !want;
+    settingsStatus(`Not saved: ${e.message}`);
+  } finally { tamperBox.disabled = false; }
 });
 
 // --- upload --------------------------------------------------------------------
