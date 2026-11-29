@@ -588,8 +588,11 @@ export async function startServer(config, lib) {
 
   // ---- chunked uploads --------------------------------------------------------
   // Proxies and CDNs cap request bodies (Cloudflare: 100 MB), so the library
-  // page sends archives in pieces. The file on disk is the state: any worker
-  // can take the next piece, and a piece that failed is simply sent again.
+  // page sends archives in pieces. Each piece is written to a temporary file
+  // and renamed into place (<uid>.d/<offset>-<length>) only once all of it
+  // has arrived, so a piece still on its way never counts as received: a
+  // client that gave up on a slow piece and sent it again cannot end up with
+  // two writers in one file. Any worker can take any piece.
   //   POST   /api/uploads?filename=&size=        → { upload, chunkSize }
   //   PUT    /api/uploads/<id>?offset=<bytes>    one piece → { received }
   //   GET    /api/uploads/<id>                   → { received, size } (resume)
@@ -600,14 +603,44 @@ export async function startServer(config, lib) {
   fs.mkdirSync(uploadsDir, { recursive: true });
   const upPath = (uid) => {
     if (!/^[0-9a-f]{24}$/.test(uid)) throw new HttpError(404, 'upload not found');
-    return { data: path.join(uploadsDir, uid + '.part'), metaFile: path.join(uploadsDir, uid + '.json') };
+    return { dir: path.join(uploadsDir, uid + '.d'), metaFile: path.join(uploadsDir, uid + '.json') };
   };
+  /** Stored pieces in order, and how many bytes from the start they cover without a gap. */
+  async function upPieces(dir) {
+    const list = [];
+    for (const f of await fsp.readdir(dir).catch(() => [])) {
+      const m = /^(\d+)-(\d+)$/.exec(f);
+      if (m) list.push({ file: path.join(dir, f), off: Number(m[1]), len: Number(m[2]) });
+    }
+    list.sort((a, b) => a.off - b.off || b.len - a.len);
+    let received = 0;
+    for (const p of list) { if (p.off > received) break; received = Math.max(received, p.off + p.len); }
+    return { list, received };
+  }
   async function upState(uid) {
     const p = upPath(uid);
     let meta;
     try { meta = JSON.parse(await fsp.readFile(p.metaFile, 'utf8')); } catch { throw new HttpError(404, 'upload not found (it expires after a day)'); }
-    const received = (await fsp.stat(p.data).catch(() => ({ size: 0 }))).size;
-    return { ...p, meta, received };
+    const { list, received } = await upPieces(p.dir);
+    return { ...p, meta, pieces: list, received };
+  }
+  /** Join the pieces into one file, freeing each piece as soon as it is copied. */
+  async function assemblePieces(pieces, out) {
+    const ws = fs.createWriteStream(out);
+    const done = new Promise((resolve, reject) => { ws.on('finish', resolve); ws.on('error', reject); });
+    let at = 0;
+    for (const p of pieces) {
+      if (p.off + p.len > at) {
+        for await (const c of fs.createReadStream(p.file, { start: at - p.off, highWaterMark: CHUNK })) {
+          if (!ws.write(c)) await new Promise((r) => ws.once('drain', r));
+        }
+        at = p.off + p.len;
+      }
+      await fsp.rm(p.file, { force: true });
+    }
+    ws.end();
+    await done;
+    return at;
   }
   async function handleChunked(req, res, url, parts) {
     requireAdmin(req);
@@ -619,19 +652,19 @@ export async function startServer(config, lib) {
       const name = path.basename(url.searchParams.get('filename') || 'upload.zip').replace(/[^\w.\- ]+/g, '_');
       const uid = crypto.randomBytes(12).toString('hex');
       const p = upPath(uid);
-      await fsp.writeFile(p.data, '');
+      await fsp.mkdir(p.dir);
       await fsp.writeFile(p.metaFile, JSON.stringify({ name, size, createdAt: Date.now() }));
       return sendJson(res, 201, { upload: uid, chunkSize: 64 * 1024 * 1024, maxChunk: CHUNK_MAX });
     }
     const st = await upState(parts[1]);
     if (parts.length === 2 && method === 'GET') return sendJson(res, 200, { received: st.received, size: st.meta.size });
     if (parts.length === 2 && method === 'DELETE') {
-      await fsp.rm(st.data, { force: true }); await fsp.rm(st.metaFile, { force: true });
+      await fsp.rm(st.dir, { recursive: true, force: true }); await fsp.rm(st.metaFile, { force: true });
       return sendJson(res, 200, { removed: parts[1] });
     }
     if (parts.length === 2 && method === 'PUT') {
       const offset = Number(url.searchParams.get('offset'));
-      // The client and the file disagree (a lost reply, a retry): tell it where we are.
+      // The client and the stored pieces disagree (a lost reply, a retry): tell it where we are.
       if (offset !== st.received) return sendJson(res, 409, { error: 'offset mismatch', received: st.received });
       const len = Number(req.headers['content-length'] || 0);
       if (len > CHUNK_MAX || st.received + len > st.meta.size) throw new HttpError(413, 'piece too large');
@@ -639,24 +672,42 @@ export async function startServer(config, lib) {
       const limiter = async function* (src) {
         for await (const c of src) {
           n += c.length;
-          if (n > CHUNK_MAX || st.received + n > st.meta.size) throw new HttpError(413, 'piece too large');
+          if (n > CHUNK_MAX || offset + n > st.meta.size) throw new HttpError(413, 'piece too large');
           yield c;
         }
       };
+      const tmp = path.join(st.dir, `.tmp-${crypto.randomBytes(6).toString('hex')}`);
       try {
-        await pipeline(req, limiter, fs.createWriteStream(st.data, { flags: 'r+', start: offset }));
+        await pipeline(req, limiter, fs.createWriteStream(tmp, { flags: 'wx' }));
+        if (len && n !== len) throw new HttpError(400, `upload failed: ${n} of ${len} bytes arrived`);
+        // Complete: now it counts. The same piece sent twice is the same bytes.
+        if (n) await fsp.rename(tmp, path.join(st.dir, `${offset}-${n}`));
       } catch (e) {
-        await fsp.truncate(st.data, offset).catch(() => {}); // a broken piece leaves nothing behind
         throw e instanceof HttpError ? e : new HttpError(400, 'upload failed: ' + e.message);
+      } finally {
+        await fsp.rm(tmp, { force: true });
       }
-      return sendJson(res, 200, { received: offset + n });
+      return sendJson(res, 200, { received: (await upPieces(st.dir)).received });
     }
     if (parts.length === 3 && parts[2] === 'finish' && method === 'POST') {
       if (st.received !== st.meta.size) return sendJson(res, 409, { error: `incomplete: ${st.received} of ${st.meta.size} bytes`, received: st.received });
       const id = url.searchParams.get('id');
       if (id && !ID_RE.test(id)) throw new HttpError(400, 'invalid id');
+      // Take the pieces over in one step, so a second finish (a retried request) finds nothing.
+      const taken = st.dir + '.finishing';
+      try { await fsp.rename(st.dir, taken); } catch { throw new HttpError(409, 'this upload is already being finished'); }
       const tmp = path.join(lib.tmpDir, `upload-${parts[1]}-${st.meta.name}`);
-      await fsp.rename(st.data, tmp);
+      try {
+        const { list } = await upPieces(taken);
+        const total = await assemblePieces(list, tmp);
+        if (total !== st.meta.size) throw new HttpError(500, `assembled ${total} of ${st.meta.size} bytes`);
+      } catch (e) {
+        await fsp.rm(tmp, { force: true });
+        await fsp.rm(taken, { recursive: true, force: true });
+        await fsp.rm(st.metaFile, { force: true });
+        throw e;
+      }
+      await fsp.rm(taken, { recursive: true, force: true });
       await fsp.rm(st.metaFile, { force: true });
       return sendJson(res, 202, { job: startImport(tmp, url.searchParams) });
     }
@@ -671,7 +722,7 @@ export async function startServer(config, lib) {
         if (Date.now() - JSON.parse(await fsp.readFile(p, 'utf8')).createdAt < 86400e3) continue;
       } catch { /* unreadable: drop */ }
       await fsp.rm(p, { force: true });
-      await fsp.rm(p.replace(/\.json$/, '.part'), { force: true });
+      for (const ext of ['.d', '.d.finishing', '.part']) await fsp.rm(p.replace(/\.json$/, ext), { recursive: true, force: true });
     }
   }
 

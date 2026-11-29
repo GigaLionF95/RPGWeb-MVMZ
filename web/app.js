@@ -236,8 +236,9 @@ function sendPiece(url, blob, onProgress) {
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', url);
     xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.timeout = 150000; // a stalled piece is sent again
     xhr.upload.onprogress = (e) => onProgress(e.loaded);
-    xhr.onerror = () => resolve({ status: 0, body: {} });
+    xhr.onerror = xhr.ontimeout = () => resolve({ status: 0, body: {} });
     xhr.onload = () => {
       let body = {};
       try { body = JSON.parse(xhr.responseText); } catch { /* not json */ }
@@ -259,16 +260,26 @@ async function upload(file) {
   try {
     const start = await api(`uploads?${new URLSearchParams({ filename: file.name, size: String(file.size) })}`, { method: 'POST' });
     const up = start.upload;
-    const chunk = start.chunkSize || 64 * 1024 * 1024;
+    // Pieces sized to take about 20 s on this connection: Cloudflare drops a
+    // request after 100 s, and a slow link must never get near that.
+    const MB = 1024 * 1024;
+    const maxPiece = start.chunkSize || 64 * MB;
+    let piece = Math.min(maxPiece, 8 * MB);
     let offset = 0, tries = 0;
     while (offset < file.size) {
-      const end = Math.min(file.size, offset + chunk);
+      const end = Math.min(file.size, offset + piece);
       const show = (n) => job.set(label, (offset + n) / file.size, `${fmtBytes(offset + n)} / ${fmtBytes(file.size)}`);
+      const t0 = performance.now();
       const r = await sendPiece(`api/uploads/${up}?offset=${offset}`, file.slice(offset, end), show);
-      if (r.status === 200) { offset = r.body.received; tries = 0; continue; }
+      const secs = (performance.now() - t0) / 1000;
+      if (r.status === 200) {
+        piece = Math.max(4 * MB, Math.min(maxPiece, Math.round(((end - offset) / Math.max(secs, 0.5)) * 20)));
+        offset = r.body.received; tries = 0; continue;
+      }
       if (r.status === 409 && typeof r.body.received === 'number') { offset = r.body.received; continue; } // resync
       if (r.status === 401) throw new Error('Signed out: sign in again and retry.');
       if (r.status === 413 || r.status === 404) throw new Error(r.body.error || `Upload failed (${r.status})`);
+      if (r.status === 0 || r.status >= 500 || r.status === 400) piece = Math.max(4 * MB, Math.floor(piece / 2)); // too slow or cut off: smaller pieces
       if (++tries > 6) throw new Error(r.status ? `Upload failed (${r.status})` : 'The upload keeps failing. Check the connection and try again.');
       job.set(`${label} (retrying, ${tries}/6)`, offset / file.size, `${fmtBytes(offset)} / ${fmtBytes(file.size)}`);
       await new Promise((res) => setTimeout(res, Math.min(30000, 1000 * 2 ** tries)));

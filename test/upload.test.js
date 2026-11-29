@@ -85,3 +85,40 @@ test('pieces sent to a replica end up on the primary and come back', async () =>
   assert.ok(await plib.get('via-rep'), 'imported on the primary');
   assert.ok(await rlib.get('via-rep'), 'and on the replica when the job says done');
 });
+
+test('a piece still on its way never counts: a retry while it is slow, then it breaks off', async () => {
+  const http = await import('node:http');
+  const crypto = await import('node:crypto');
+  const work = await tmpdir();
+  const lib = new Library(path.join(work, 'd'));
+  const s = await startServer(cfg(lib), lib);
+  open.push(s);
+  const base = addr(s);
+  const zip = buildZip(await readTree(await makeGame(path.join(work, 'g'), 'mv', { title: 'Slow Link', extra: { 'img/pictures/noise.png': crypto.randomBytes(20000) } })));
+  const { upload } = await (await fetch(`${base}/api/uploads?filename=game.zip&size=${zip.length}`, { method: 'POST', headers: auth })).json();
+  const half = Math.floor(zip.length / 2);
+  // A slow first piece: half of it arrives, then nothing (the CDN gave up on it).
+  const slow = http.request(`${base}/api/uploads/${upload}?offset=0`, { method: 'PUT', headers: { ...auth, 'Content-Length': half } });
+  const slowDone = new Promise((r) => { slow.on('response', (res) => { res.resume(); r(res.statusCode); }); slow.on('error', () => r('aborted')); });
+  slow.write(zip.subarray(0, Math.floor(half / 2)));
+  await new Promise((r) => setTimeout(r, 300));
+  const state = await (await fetch(`${base}/api/uploads/${upload}`, { headers: auth })).json();
+  assert.equal(state.received, 0, 'the half-sent piece does not count');
+  // The client sends it again, and the rest, while the first attempt is still open.
+  let r = await fetch(`${base}/api/uploads/${upload}?offset=0`, { method: 'PUT', headers: auth, body: zip.subarray(0, half) });
+  assert.equal((await r.json()).received, half);
+  r = await fetch(`${base}/api/uploads/${upload}?offset=${half}`, { method: 'PUT', headers: auth, body: zip.subarray(half) });
+  assert.equal((await r.json()).received, zip.length);
+  // Now the first attempt breaks off: it must not touch what was stored.
+  slow.destroy();
+  assert.equal(await slowDone, 'aborted');
+  await new Promise((r2) => setTimeout(r2, 200));
+  assert.equal((await (await fetch(`${base}/api/uploads/${upload}`, { headers: auth })).json()).received, zip.length);
+  const fin = await fetch(`${base}/api/uploads/${upload}/finish?id=slow-link`, { method: 'POST', headers: auth });
+  assert.equal(fin.status, 202);
+  // a second finish (a retried request) does not start a second import
+  assert.notEqual((await fetch(`${base}/api/uploads/${upload}/finish?id=slow-link`, { method: 'POST', headers: auth })).status, 202);
+  const j = await waitJob(base, (await fin.json()).job);
+  assert.equal(j.game.id, 'slow-link');
+  assert.equal((await fetch(`${base}/play/slow-link/r1/img/pictures/noise.png`)).status, 200);
+});
