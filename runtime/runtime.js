@@ -587,6 +587,35 @@
     if (rel === null || kvHas(tombKey(abs))) return null;
     return manifest.get(rel.toLowerCase()) || null;
   }
+  // NW.js games may hand a media element a file path instead of a URL: the
+  // video plugin of Cursed Armor 2 checks fs.existsSync(localFsPath(...)) and
+  // then sets video.src to that same path (/game/movies/Shape5A.mp4 here). In a
+  // browser that is an address on this site with nothing behind it ("The
+  // element has no supported sources"). Paths inside the game become the URL
+  // of that game file; anything else is left alone.
+  function fileSrcToUrl(v) {
+    if (typeof v !== 'string') return v;
+    var p = v;
+    if (/^file:\/\//i.test(p)) {
+      try { p = decodeURIComponent(new URL(p).pathname); } catch (e) { return v; }
+    } else if (!/^\/(?!\/)/.test(p)) {
+      return v; // relative, http(s), data:, blob:, //host
+    }
+    var rel = gameRel(absPath(p));
+    if (!rel) return v;
+    var e = manifest.get(rel.toLowerCase());
+    return (e ? e.path : rel).split('/').map(encodeURIComponent).join('/');
+  }
+  [window.HTMLMediaElement, window.HTMLSourceElement, window.HTMLImageElement, window.HTMLTrackElement].forEach(function (C) {
+    var d = C && Object.getOwnPropertyDescriptor(C.prototype, 'src');
+    if (!d || !d.set) return;
+    Object.defineProperty(C.prototype, 'src', {
+      configurable: true, enumerable: d.enumerable, get: d.get,
+      set: function (v) { d.set.call(this, fileSrcToUrl(v)); },
+    });
+  });
+  R.fileSrcToUrl = fileSrcToUrl;
+
   function isDir(abs) {
     if (kvHas(dirKey(abs))) return true;
     var rel = gameRel(abs);
