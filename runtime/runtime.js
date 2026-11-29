@@ -1329,6 +1329,7 @@
     if (started) return;
     started = true;
     if (window.parent !== window) postParent({ type: 'started', cloud: cloud.active });
+    try { pluginCompat(); } catch (e) { console.warn('[rpgm-web] plugin compatibility fix failed', e); }
     // Save the way the desktop build would: evaluate the final isLocalMode
     // chain (engine + plugins such as VisuMZ SaveCore) as if under NW.js, so
     // files land under save/ in our fs with desktop paths and semantics.
@@ -1342,6 +1343,36 @@
     }
   }
   R.beforeStart = beforeStart;
+
+  // Plugins whose browser path never worked, given what their desktop path
+  // would have found. Runs from beforeStart, after every plugin is loaded.
+  function pluginCompat() {
+    // SumRndmDde Character Creator EX: on desktop it lists the folders of its
+    // image directory with fs; in a browser it fetches data/cc-info.sumrndmdde
+    // but stores the result on the XHR (`this` in onload), so its folder list
+    // stays empty and Dynamic Actors stops the game ("folders is undefined").
+    var cc = window.SRD && window.SRD.CharacterCreatorEX;
+    if (cc && cc.fileInfoStuff && !cc.fileInfoStuff.folders) {
+      var base = String(cc.path || 'img/SumRndmDde/character-creator-ex/').replace(/\/?$/, '/');
+      var lowBase = base.toLowerCase();
+      var folders = {}, order = [];
+      manifest.forEach(function (e, key) {
+        if (key.lastIndexOf(lowBase, 0) !== 0) return;
+        var parts = e.path.slice(base.length).split('/');
+        if (parts.length < 2) return; // a file directly in the base folder
+        var name = parts[0];
+        if (!folders[name]) { folders[name] = []; order.push(name); }
+        if (parts.length === 3 && parts[1].toLowerCase() === 'walk' && /\.png/i.test(parts[2])) folders[name].push(parts[2]);
+      });
+      // The order Windows lists them in (whole file names, ".png" included, case-insensitive):
+      // part numbers in saves and in the game's own lists depend on it.
+      var byName = function (a, b) { return a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0; };
+      order.sort(byName);
+      cc.fileInfoStuff.folders = order;
+      order.forEach(function (name) { cc.fileInfoStuff[name + '/'] = folders[name].sort(byName).map(function (f) { return f.replace('.png', ''); }); });
+      log('Character Creator EX: ' + order.length + ' part folders listed from the game files');
+    }
+  }
 
   R.hook = function (name) {
     if (R.hooksRun[name]) return;
