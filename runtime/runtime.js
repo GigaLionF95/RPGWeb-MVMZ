@@ -1741,7 +1741,10 @@
       if (a === 'fullscreen') toggleFullscreen();
       else if (a === 'mute') {
         muted = !muted;
-        try { window.sessionStorage.setItem('rpgm-muted', muted ? '1' : '0'); } catch (err) { /* ignore */ }
+        // The sandboxed game has no storage of its own: the host page keeps
+        // the choice and starts the next game muted (?mute=1).
+        if (window.parent !== window) postParent({ type: 'mute', muted: muted });
+        try { window.sessionStorage.setItem('rpgm-muted', muted ? '1' : '0'); } catch (err) { /* sandboxed: no storage */ }
         R.applyMute && R.applyMute();
         setMuteLabel();
       } else if (a === 'export') { exportSaves(); toast('Saves exported'); }

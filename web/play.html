@@ -40,6 +40,7 @@
   if (!G) return;
   var frame = document.getElementById('game');
   var PREFIX = G.id + '\u0001';
+  var MUTE_KEY = 'rpgm-muted';
   document.title = G.title;
   frame.title = G.title;
   if (G.manifest) {
@@ -167,6 +168,8 @@
         if (Array.isArray(d.ops)) write(d.ops);
       } else if (d.type === 'nav') {
         navigate(d.to);
+      } else if (d.type === 'mute') {
+        try { localStorage.setItem(MUTE_KEY, d.muted ? '1' : '0'); } catch (err) { /* storage blocked */ }
       } else if (d.type === 'tamper') {
         if (G.tamperWarning) showTamperNotice();
       } else if (RELAY_UP[d.type]) {
@@ -187,7 +190,12 @@
   frame.addEventListener('load', function () { try { frame.focus(); } catch (e) { /* ignore */ } });
   // Keyboard input goes to the game whenever this page has focus.
   addEventListener('focus', function () { try { frame.contentWindow.focus(); } catch (e) { /* ignore */ } });
-  frame.src = G.src + location.search + location.hash;
+  // Sound off stays off: the game reports the mute button, this page keeps it
+  // for every game on the site and starts the next one muted.
+  var q = new URLSearchParams(location.search);
+  try { if (!q.has('mute') && localStorage.getItem(MUTE_KEY) === '1') q.set('mute', '1'); } catch (e) { /* storage blocked */ }
+  var qs = q.toString();
+  frame.src = G.src + (qs ? '?' + qs : '') + location.hash;
 })();
 </script>
 </body>
