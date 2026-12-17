@@ -1045,7 +1045,8 @@
   }
   shimRequire.resolve = function (n) { return n; };
   shimRequire.cache = {};
-  shimRequire.main = processShim.mainModule;
+  // Left undefined as in NW.js: plugins such as Text2Frame check `require.main === module`.
+  shimRequire.main = undefined;
   R.require = shimRequire;
 
   var DEFINE = function (name, value) {
