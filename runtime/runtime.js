@@ -1172,6 +1172,60 @@
   try { muted = params.get('mute') === '1' || window.sessionStorage.getItem('rpgm-muted') === '1'; } catch (e) { /* ignore */ }
   var userMasterVolume = 1;
 
+  // Mute below the engine. Plugins can bypass WebAudio.setMasterVolume (their
+  // own AudioContext, writing the master gain directly, unmuting a <video>), so
+  // every context's destination goes through a gate we own, and media elements
+  // cannot be unmuted while the player is muted.
+  var audioGates = [];
+  var setGates = function () {
+    audioGates.forEach(function (g) { try { g.gain.value = muted ? 0 : 1; } catch (e) { /* closed context */ } });
+  };
+  try {
+    var ACProto = (window.BaseAudioContext || window.AudioContext || window.webkitAudioContext || function () {}).prototype;
+    var destDesc = ACProto && Object.getOwnPropertyDescriptor(ACProto, 'destination');
+    if (destDesc && destDesc.get) {
+      var gateOf = new WeakMap();
+      var realCreateGain = ACProto.createGain;
+      Object.defineProperty(ACProto, 'destination', {
+        configurable: true, enumerable: destDesc.enumerable,
+        get: function () {
+          var real = destDesc.get.call(this);
+          if (!(this instanceof (window.AudioContext || window.webkitAudioContext || Object))) return real; // offline rendering stays untouched
+          var g = gateOf.get(this);
+          if (!g) {
+            g = realCreateGain.call(this);
+            g.gain.value = muted ? 0 : 1;
+            g.connect(real);
+            // Nodes check channel limits on the destination; keep them answering for the real one.
+            try { Object.defineProperty(g, 'maxChannelCount', { get: function () { return real.maxChannelCount; } }); } catch (e) { /* read-only */ }
+            gateOf.set(this, g);
+            audioGates.push(g);
+          }
+          return g;
+        },
+      });
+    }
+  } catch (e) { console.warn('[rpgm-web] audio gate unavailable', e); }
+  var wantUnmuted = new WeakMap();
+  try {
+    var MEProto = HTMLMediaElement.prototype;
+    var mutedDesc = Object.getOwnPropertyDescriptor(MEProto, 'muted');
+    if (mutedDesc && mutedDesc.set) {
+      Object.defineProperty(MEProto, 'muted', {
+        configurable: true, enumerable: mutedDesc.enumerable, get: mutedDesc.get,
+        set: function (v) { wantUnmuted.set(this, !v); mutedDesc.set.call(this, muted ? true : !!v); },
+      });
+      var realPlay = MEProto.play;
+      MEProto.play = function () { if (muted) mutedDesc.set.call(this, true); return realPlay.apply(this, arguments); };
+      R.setMediaMuted = function () {
+        document.querySelectorAll('video,audio').forEach(function (m) {
+          mutedDesc.set.call(m, muted ? true : wantUnmuted.has(m) ? !wantUnmuted.get(m) : false);
+        });
+      };
+    }
+  } catch (e) { console.warn('[rpgm-web] media mute hook unavailable', e); }
+  R.applyAudioGate = function () { setGates(); R.setMediaMuted && R.setMediaMuted(); };
+
   // GPU state guard (MZ, WebGL2), a backstop for patchPixiUploads below.
   // Firefox on macOS was seen drawing half of the map background sheared for a
   // whole session: one vertex of the quad every tiling sprite shares (map
@@ -1335,7 +1389,7 @@
         WebAudio.setMasterVolume = function (v) { userMasterVolume = v; return setMaster.call(this, muted ? 0 : v); };
         R.applyMute = function () {
           try { setMaster.call(WebAudio, muted ? 0 : userMasterVolume); } catch (e) { /* not initialised */ }
-          document.querySelectorAll('video,audio').forEach(function (m) { m.muted = muted; });
+          R.applyAudioGate();
         };
         if (WebAudio.initialize) {
           var init = WebAudio.initialize;
@@ -1775,7 +1829,7 @@
         // the choice and starts the next game muted (?mute=1).
         if (window.parent !== window) postParent({ type: 'mute', muted: muted });
         try { window.sessionStorage.setItem('rpgm-muted', muted ? '1' : '0'); } catch (err) { /* sandboxed: no storage */ }
-        R.applyMute && R.applyMute();
+        R.applyMute ? R.applyMute() : R.applyAudioGate();
         setMuteLabel();
       } else if (a === 'export') { exportSaves(); toast('Saves exported'); }
       else if (a === 'import') openImport();
@@ -1858,7 +1912,7 @@
     };
     if (params.get('loading') !== '0') { loads.onChange = renderLoads; renderLoads(); }
     var mo = new MutationObserver(function () {
-      if (muted) R.applyMute && R.applyMute();
+      if (muted) R.applyMute ? R.applyMute() : R.applyAudioGate();
       if (document.body.lastElementChild !== host) document.body.appendChild(host); // keep last in stacking order
     });
     mo.observe(document.body, { childList: true, subtree: false });
